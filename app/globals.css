@@ -1,26 +1,118 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-cream: #F4F9F9;
+  --bg-sand: #D8EFF0;
+  --surface-white: #FFFFFF;
+  --navy: #124E66;
+  --navy-light: #0D3A4C;
+  --forest: #124E66;
+  --forest-light: #2596A6;
+  --forest-tint: #D8EFF0;
+  --sand-accent: #F4A261;
+  --ice-blue: #D8EFF0;
+  --text-primary: #124E66;
+  --text-secondary: #53727E;
+  --border-warm: #C7E0E2;
+  --primary: #124E66;
+  --primary-foreground: #FFFFFF;
+  --secondary: #D8EFF0;
+  --secondary-foreground: #124E66;
+  --muted: #D8EFF0;
+  --muted-foreground: #53727E;
+  --foreground: #124E66;
+  --destructive: #F4A261;
+  --destructive-foreground: #124E66;
+  --ring: #2596A6;
+  --border: #C7E0E2;
+  --input: #C7E0E2;
+  --background: #FFFFFF;
+  --popover: #FFFFFF;
+  --popover-foreground: #124E66;
+  --accent: #D8EFF0;
+  --accent-foreground: #124E66;
+  --card: #FFFFFF;
+  --card-foreground: #124E66;
+  --default-font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@theme {
+  --color-cream: #F4F9F9;
+  --color-sand: #D8EFF0;
+  --color-navy: #124E66;
+  --color-navy-light: #0D3A4C;
+  --color-forest: #124E66;
+  --color-forest-light: #2596A6;
+  --color-forest-tint: #D8EFF0;
+  --color-sand-accent: #F4A261;
+  --color-ice: #D8EFF0;
+  --color-border-warm: #C7E0E2;
+  --color-primary: #124E66;
+  --color-primary-foreground: #FFFFFF;
+  --color-secondary: #D8EFF0;
+  --color-secondary-foreground: #124E66;
+  --color-muted: #D8EFF0;
+  --color-muted-foreground: #53727E;
+  --color-foreground: #124E66;
+  --color-destructive: #F4A261;
+  --color-destructive-foreground: #124E66;
+  --color-ring: #2596A6;
+  --color-border: #C7E0E2;
+  --color-input: #C7E0E2;
+  --color-background: #FFFFFF;
+  --color-popover: #FFFFFF;
+  --color-popover-foreground: #124E66;
+  --color-accent: #D8EFF0;
+  --color-accent-foreground: #124E66;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #124E66;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Instrument Serif", Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  scroll-behavior: smooth;
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: #F4F9F9;
+  color: #124E66;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6, .font-heading, .font-sans {
+  font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D8EFF0;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2596A6;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+h1, h2, h3, h4, .font-heading {
+  font-family: "Instrument Serif", Georgia, serif;
 }
