@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { SiteNavbar } from "@/components/layout/SiteNavbar";
+import { LenisProvider } from "@/components/layout/LenisProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-cream text-navy font-sans antialiased selection:bg-forest/15 selection:text-forest">
+        <LenisProvider />
         <SiteNavbar />
         {children}
       </body>

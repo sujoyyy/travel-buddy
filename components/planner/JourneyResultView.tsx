@@ -63,17 +63,30 @@ function StopThumbnail({
 
     let cancelled = false;
     const clean = stop.name.split("(")[0].split("&")[0].trim();
+    const keywords = clean
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
     const url = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-      `${clean} ${destination}`
-    )}&gsrlimit=1&prop=pageimages&pithumbsize=240&format=json&origin=*`;
+      clean
+    )}&gsrlimit=3&prop=pageimages&pithumbsize=240&format=json&origin=*`;
 
     fetch(url)
       .then((r) => r.json())
       .then((d) => {
         if (cancelled) return;
-        const pages = d?.query?.pages ? Object.values(d.query.pages) as Array<{ thumbnail?: { source?: string } }> : [];
-        const thumb = pages[0]?.thumbnail?.source ?? null;
-        if (thumb) setSrc(thumb);
+        const pages = d?.query?.pages
+          ? (Object.values(d.query.pages) as Array<{
+              title?: string;
+              thumbnail?: { source?: string };
+            }>)
+          : [];
+        const matched = pages.find((p) => {
+          if (!p.thumbnail?.source || !p.title) return false;
+          const t = p.title.toLowerCase();
+          return keywords.some((kw) => t.includes(kw));
+        });
+        if (matched?.thumbnail?.source) setSrc(matched.thumbnail.source);
       })
       .catch(() => {});
 
@@ -84,7 +97,7 @@ function StopThumbnail({
 
   if (src && !imgFailed) {
     return (
-      <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#D8EFF0] border border-border-warm shrink-0">
+      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[#D8EFF0] border border-border-warm shrink-0">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={src}
@@ -98,7 +111,7 @@ function StopThumbnail({
   }
 
   return (
-    <div className="w-11 h-11 rounded-xl bg-[#D8EFF0]/70 border border-border-warm flex items-center justify-center shrink-0">
+    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#D8EFF0]/60 border border-border-warm flex items-center justify-center shrink-0">
       <StopIcon type={stop.type} />
     </div>
   );
@@ -188,23 +201,25 @@ export function JourneyResultView({
   } = plan;
 
   const TransportIcon = summary.transport === "Flight + Cab" ? Plane : Train;
+  const totalStopsCount = days.reduce((sum, d) => sum + d.stops.length, 0);
 
   return (
     <div className="space-y-6">
-      {/* 1. Simplified Journey Summary Card */}
-      <section className="rounded-2xl bg-white border border-border-warm p-5 sm:p-6 space-y-3">
+      {/* 1. Journey Summary Card with Dark Left Border */}
+      <section className="rounded-2xl bg-white border border-border-warm border-l-4 border-l-[#124E66] p-5 sm:p-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-heading text-2xl font-bold text-navy capitalize tracking-tight">
+            <h2 className="font-heading text-2xl sm:text-3xl font-normal text-navy capitalize tracking-tight">
               {summary.routeLabel}
             </h2>
             <p className="text-xs sm:text-sm text-[#53727E] mt-1">
-              {summary.startDate} → {summary.endDate} · {summary.totalDays}D /{" "}
-              {summary.nights}N · {summary.travellers} {summary.travellerType} ·{" "}
-              {summary.transport} ·{" "}
+              {summary.startDate} → {summary.endDate} · {summary.totalDays} Days,{" "}
+              {summary.nights} Nights · {summary.travellers}{" "}
+              {summary.travellerType} · {summary.transport} ·{" "}
               <span className="font-semibold text-navy">
                 Est. ₹{budget.totalCostInr.toLocaleString("en-IN")}
               </span>
+              {plan.weather?.summaryText ? ` · ${plan.weather.summaryText}` : ""}
             </p>
           </div>
 
@@ -219,7 +234,7 @@ export function JourneyResultView({
             <RefreshCw
               className={`w-3.5 h-3.5 ${retrying ? "animate-spin" : ""}`}
             />
-            {retrying ? "Updating..." : "Regenerate"}
+            {retrying ? "Updating..." : "Regenerate Itinerary"}
           </Button>
         </div>
 
@@ -241,137 +256,155 @@ export function JourneyResultView({
         )}
       </section>
 
-      {/* 3. Interactive Timeline + Synchronized Map */}
+      {/* 2. Organized Timeline + Sticky Map & Trip Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Scannable Timeline */}
+        {/* Left: Day Cards with Dark Left Border & Connected Timeline */}
         <div className="lg:col-span-7 space-y-5">
-          {/* Connected Days */}
-          <div className="space-y-4">
-            {days.map((day) => (
-              <div
-                key={day.day}
-                className="rounded-2xl bg-white border border-border-warm overflow-hidden"
-              >
-                {/* Day Header */}
-                <div className="px-5 py-3.5 bg-[#F4F9F9] border-b border-border-warm flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="px-2.5 py-0.5 rounded-md bg-navy text-white text-xs font-semibold">
-                      Day {day.day}
-                    </span>
-                    <h3 className="font-heading font-bold text-navy text-sm sm:text-base">
-                      {day.title}
-                    </h3>
-                  </div>
-                  <span className="text-xs text-[#53727E]">
-                    {day.date} · {day.areaFocus}
-                  </span>
-                </div>
+          {days.map((day) => (
+            <div
+              key={day.day}
+              className="rounded-2xl bg-white border border-border-warm border-l-4 border-l-[#124E66] overflow-hidden"
+            >
+              {/* Day Header */}
+              <div className="px-5 py-3.5 bg-[#F4F9F9]/70 border-b border-border-warm flex flex-wrap items-center gap-2.5">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#124E66] text-white text-xs font-semibold shrink-0">
+                  Day {day.day}
+                </span>
+                <h3 className="font-heading font-normal text-navy text-lg leading-snug">
+                  {day.title}
+                </h3>
+                <span className="text-xs text-[#53727E] sm:ml-auto">
+                  {day.date} · {day.areaFocus}
+                </span>
+              </div>
 
-                {/* Connected Vertical Stops */}
-                <div className="p-4 sm:p-5 relative pl-9 space-y-2.5 before:content-[''] before:absolute before:left-[22px] before:top-7 before:bottom-7 before:w-px before:bg-border-warm">
-                  {day.stops.map((stop) => {
-                    const isExpanded = expandedStopId === stop.id;
-                    const isSelected = selectedPointId === stop.id;
+              {/* Connected Vertical Stops */}
+              <div className="p-4 sm:p-5 space-y-3">
+                {day.stops.map((stop, idx) => {
+                  const isExpanded = expandedStopId === stop.id;
+                  const isSelected = selectedPointId === stop.id;
+                  const isLast = idx === day.stops.length - 1;
+                  const dotColor =
+                    stop.type === "Food"
+                      ? "#F4A261"
+                      : stop.type === "Stay"
+                        ? "#124E66"
+                        : stop.type === "Experience"
+                          ? "#176B57"
+                          : "#2596A6";
 
-                    return (
-                      <div key={stop.id} className="relative">
-                        <span
-                          className={`absolute -left-6 top-3.5 w-3 h-3 rounded-full border-2 border-white ${
-                            isSelected ? "bg-[#F4A261] scale-125" : "bg-[#176B57]"
-                          } transition-transform`}
-                        />
+                  return (
+                    <div key={stop.id} className="flex items-stretch gap-3">
+                      {/* Left Time Pill + Vertical Connector */}
+                      <div className="flex items-start gap-2.5 shrink-0 pt-2">
+                        <span className="w-[68px] text-center px-1.5 py-1 rounded-md bg-[#F4F9F9] border border-border-warm text-[11px] font-semibold text-navy tabular-nums">
+                          {stop.suggestedTime}
+                        </span>
+                        <div className="flex flex-col items-center self-stretch">
+                          <span
+                            className={`w-3 h-3 rounded-full border-2 border-white shadow-xs mt-1.5 transition-transform ${
+                              isSelected ? "scale-125 ring-2 ring-[#124E66]/30" : ""
+                            }`}
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          {!isLast && (
+                            <span
+                              className="w-0.5 flex-1 mt-1 rounded-full opacity-40"
+                              style={{ backgroundColor: dotColor }}
+                            />
+                          )}
+                        </div>
+                      </div>
 
-                        <div
-                          className={`rounded-xl border transition-colors ${
-                            isSelected
-                              ? "border-navy bg-[#F4F9F9]/70"
-                              : "border-border-warm/80 bg-white hover:border-navy/30"
-                          }`}
+                      {/* Stop Card with Right-Side Square Image */}
+                      <div
+                        className={`flex-1 min-w-0 rounded-xl border transition-colors ${
+                          isSelected
+                            ? "border-[#124E66] bg-[#F4F9F9]/50"
+                            : "border-border-warm bg-white hover:border-[#124E66]/40"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPointId(stop.id);
+                            setExpandedStopId(isExpanded ? null : stop.id);
+                          }}
+                          className="w-full p-3.5 flex items-start justify-between gap-3.5 text-left cursor-pointer"
                         >
-                          {/* Compact Scannable Row */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPointId(stop.id);
-                              setExpandedStopId(isExpanded ? null : stop.id);
-                            }}
-                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <span className="text-[11px] font-semibold text-[#176B57] w-14 shrink-0">
-                                {stop.suggestedTime}
-                              </span>
-                              <StopThumbnail stop={stop} destination={summary.destination} />
-                              <div className="min-w-0">
-                                <p className="font-heading font-semibold text-navy text-sm truncate">
-                                  {stop.name}
-                                </p>
-                                <p className="text-xs text-[#53727E] truncate">
-                                  {stop.description}
-                                </p>
-                              </div>
-                            </div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <p className="font-semibold text-navy text-sm sm:text-[15px] leading-snug">
+                              {stop.name}
+                            </p>
 
-                            <div className="flex items-center gap-2 shrink-0 text-[11px] text-[#53727E]">
-                              <span className="hidden sm:inline px-2 py-0.5 rounded bg-[#F4F9F9] border border-border-warm">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#53727E]">
+                              <span className="px-2 py-0.5 rounded bg-[#D8EFF0] text-[#124E66] font-medium">
+                                {stop.type}
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-[#2596A6]" />
                                 {stop.visitDuration}
                               </span>
+                              <span>·</span>
                               <span className="font-semibold text-navy">
                                 {stop.entryFeeInr === 0
                                   ? "Free"
                                   : `₹${stop.entryFeeInr}`}
                               </span>
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4 text-[#53727E]" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4 text-[#53727E]" />
-                              )}
                             </div>
-                          </button>
 
-                          {/* Expandable Details */}
-                          {isExpanded && (
-                            <div className="px-3.5 pb-3 pt-2 border-t border-border-warm/60 text-xs text-[#53727E] space-y-1.5">
-                              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                                <span className="inline-flex items-center gap-1">
-                                  <Navigation className="w-3.5 h-3.5 text-[#176B57]" />
-                                  {stop.distanceFromPrevious} ·{" "}
-                                  {stop.travelTimeFromPrevious} (
-                                  {stop.recommendedTransport})
-                                </span>
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="w-3.5 h-3.5 text-[#176B57]" />
-                                  {stop.openingHours ?? "Hours: Check Maps"}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate">
-                                  {stop.addressOrArea}
-                                </span>
-                                <a
-                                  href={stop.directionsUrl}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 font-semibold text-navy hover:underline shrink-0"
-                                >
-                                  Directions <ExternalLink className="w-3 h-3" />
-                                </a>
-                              </div>
+                            <p className="text-xs text-[#53727E] leading-relaxed line-clamp-2">
+                              {stop.description}
+                            </p>
+                          </div>
+
+                          <StopThumbnail
+                            stop={stop}
+                            destination={summary.destination}
+                          />
+                        </button>
+
+                        {isExpanded && (
+                          <div className="px-3.5 pb-3 pt-2 border-t border-border-warm/60 text-xs text-[#53727E] space-y-1.5">
+                            <div className="flex flex-wrap gap-x-4 gap-y-1">
+                              <span className="inline-flex items-center gap-1">
+                                <Navigation className="w-3.5 h-3.5 text-[#176B57]" />
+                                {stop.distanceFromPrevious} ·{" "}
+                                {stop.travelTimeFromPrevious} (
+                                {stop.recommendedTransport})
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 text-[#176B57]" />
+                                {stop.openingHours ?? "Hours: Check Maps"}
+                              </span>
                             </div>
-                          )}
-                        </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                {stop.addressOrArea}
+                              </span>
+                              <a
+                                href={stop.directionsUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-navy hover:underline shrink-0"
+                              >
+                                Directions <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
 
           {/* Recommended Stays */}
-          <div className="rounded-2xl bg-white border border-border-warm p-5 space-y-3">
+          <div className="rounded-2xl bg-white border border-border-warm border-l-4 border-l-[#124E66] p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-heading font-bold text-navy text-base">
+              <h3 className="font-heading font-normal text-navy text-lg">
                 Recommended Stays
               </h3>
               <span className="text-xs text-[#53727E]">
@@ -385,8 +418,8 @@ export function JourneyResultView({
                   onClick={() => setSelectedPointId(hotel.id)}
                   className={`rounded-xl border overflow-hidden cursor-pointer transition-colors flex flex-col ${
                     selectedPointId === hotel.id
-                      ? "border-navy bg-[#F4F9F9]"
-                      : "border-border-warm hover:border-navy/40"
+                      ? "border-[#124E66] bg-[#F4F9F9]"
+                      : "border-border-warm hover:border-[#124E66]/40"
                   }`}
                 >
                   <HotelPhoto
@@ -396,7 +429,7 @@ export function JourneyResultView({
                   />
                   <div className="p-3.5 flex-1 flex flex-col">
                     <div className="flex items-start justify-between gap-2">
-                      <h4 className="font-heading font-semibold text-navy text-sm">
+                      <h4 className="font-semibold text-navy text-sm">
                         {hotel.name}
                       </h4>
                       <span className="text-xs font-bold text-[#176B57] shrink-0">
@@ -425,14 +458,58 @@ export function JourneyResultView({
           </div>
         </div>
 
-        {/* Right: Sticky Synchronized Map */}
-        <div className="lg:col-span-5 lg:sticky lg:top-6">
+        {/* Right: Sticky Synchronized Map + Trip Summary Card */}
+        <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-5">
           <JourneyMap
             points={plan.mapPoints}
             routePolyline={plan.routePolyline}
             selectedPointId={selectedPointId}
             onSelectPoint={setSelectedPointId}
           />
+
+          <div className="rounded-2xl bg-white border border-border-warm border-l-4 border-l-[#124E66] p-5 space-y-3">
+            <h3 className="font-heading font-normal text-navy text-lg">
+              Trip Summary
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <p className="text-[#53727E]">Distance</p>
+                <p className="font-semibold text-navy mt-0.5">
+                  {outbound.distanceKm ? `~${outbound.distanceKm} km` : "By route"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#53727E]">Travel Mode</p>
+                <p className="font-semibold text-navy mt-0.5 truncate">
+                  {summary.transport}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#53727E]">Total Stops</p>
+                <p className="font-semibold text-navy mt-0.5">
+                  {totalStopsCount} stops
+                </p>
+              </div>
+              <div>
+                <p className="text-[#53727E]">Outbound</p>
+                <p className="font-semibold text-navy mt-0.5">
+                  {outbound.durationText}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#53727E]">Return</p>
+                <p className="font-semibold text-navy mt-0.5">
+                  {returnJourney.durationText}
+                </p>
+              </div>
+              <div>
+                <p className="text-[#53727E]">Stay</p>
+                <p className="font-semibold text-navy mt-0.5 truncate">
+                  {accommodations[0]?.name ?? summary.accommodationPreference}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -1,4 +1,6 @@
 import { DataSourceStatus, TransportMode } from "./types";
+import { TtlCache } from "./cache";
+import { MetricsTracker } from "./telemetry";
 
 export interface GeoPoint {
   name: string;
@@ -29,14 +31,47 @@ export interface RouteMetrics {
   isLiveRoute: boolean;
 }
 
-const geoCache = new Map<string, { value: GeoPoint | null; expiresAt: number }>();
-const placeCache = new Map<string, { value: VerifiedPlace[]; expiresAt: number }>();
-const thumbCache = new Map<string, { value: string | null; expiresAt: number }>();
-const CACHE_TTL_MS = 1000 * 60 * 30;
+const geoCache = new TtlCache<GeoPoint | null>(1000 * 60 * 60 * 6, 400);
+const routeCache = new TtlCache<RouteMetrics>(1000 * 60 * 60 * 2, 300);
+const placeCache = new TtlCache<VerifiedPlace[]>(1000 * 60 * 60 * 2, 300);
+const thumbCache = new TtlCache<string | null>(1000 * 60 * 60 * 12, 600);
+
+const KNOWN_INDIAN_CITY_COORDS: Record<string, GeoPoint> = {
+  "new delhi": { name: "New Delhi", lat: 28.6139, lng: 77.209 },
+  delhi: { name: "Delhi", lat: 28.6139, lng: 77.209 },
+  mumbai: { name: "Mumbai", lat: 19.076, lng: 72.8777 },
+  bengaluru: { name: "Bengaluru", lat: 12.9716, lng: 77.5946 },
+  bangalore: { name: "Bengaluru", lat: 12.9716, lng: 77.5946 },
+  kolkata: { name: "Kolkata", lat: 22.5726, lng: 88.3639 },
+  chennai: { name: "Chennai", lat: 13.0827, lng: 80.2707 },
+  hyderabad: { name: "Hyderabad", lat: 17.385, lng: 78.4867 },
+  pune: { name: "Pune", lat: 18.5204, lng: 73.8567 },
+  jaipur: { name: "Jaipur", lat: 26.9124, lng: 75.7873 },
+  udaipur: { name: "Udaipur", lat: 24.5854, lng: 73.7125 },
+  darjeeling: { name: "Darjeeling", lat: 27.041, lng: 88.2663 },
+  leh: { name: "Leh", lat: 34.1526, lng: 77.5771 },
+  "leh & ladakh": { name: "Leh & Ladakh", lat: 34.1526, lng: 77.5771 },
+  goa: { name: "Goa", lat: 15.2993, lng: 74.124 },
+  "south goa": { name: "South Goa", lat: 15.172, lng: 74.02 },
+  munnar: { name: "Munnar", lat: 10.0889, lng: 77.0595 },
+  "munnar & alleppey": { name: "Munnar & Alleppey", lat: 9.8, lng: 76.7 },
+  rishikesh: { name: "Rishikesh", lat: 30.0869, lng: 78.2676 },
+  manali: { name: "Manali", lat: 32.2432, lng: 77.1892 },
+  shillong: { name: "Shillong", lat: 25.5788, lng: 91.8933 },
+  varanasi: { name: "Varanasi", lat: 25.3176, lng: 82.9739 },
+  agra: { name: "Agra", lat: 27.1767, lng: 78.0081 },
+  jodhpur: { name: "Jodhpur", lat: 26.2389, lng: 73.0243 },
+  jaisalmer: { name: "Jaisalmer", lat: 26.9157, lng: 70.9083 },
+  kochi: { name: "Kochi", lat: 9.9312, lng: 76.2673 },
+  shimla: { name: "Shimla", lat: 31.1048, lng: 77.1734 },
+  pondicherry: { name: "Pondicherry", lat: 11.9416, lng: 79.8083 },
+  ahmedabad: { name: "Ahmedabad", lat: 23.0225, lng: 72.5714 },
+};
 
 export async function fetchPlaceThumbnail(
   placeName: string,
-  destination: string
+  destination: string,
+  metrics?: MetricsTracker
 ): Promise<string | null> {
   const cleanTitle = placeName
     .split("(")[0]
@@ -44,36 +79,53 @@ export async function fetchPlaceThumbnail(
     .trim();
   const key = `${cleanTitle.toLowerCase()}|${destination.toLowerCase()}`;
   const cached = thumbCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached.hit) {
+    if (metrics) metrics.cacheHits++;
     return cached.value;
   }
+  if (metrics) metrics.cacheMisses++;
 
   const searchWikiThumb = async (query: string): Promise<string | null> => {
     try {
+      if (metrics) metrics.externalApiCalls++;
       const url = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         query
-      )}&gsrlimit=1&prop=pageimages&pithumbsize=240&format=json&origin=*`;
+      )}&gsrlimit=3&prop=pageimages&pithumbsize=240&format=json&origin=*`;
       const res = await fetch(url, {
         headers: { "User-Agent": "TravelBuddy-Planner/1.0" },
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(2200),
       });
       if (!res.ok) return null;
       const data = (await res.json()) as {
-        query?: { pages?: Record<string, { thumbnail?: { source?: string } }> };
+        query?: {
+          pages?: Record<
+            string,
+            { title?: string; thumbnail?: { source?: string } }
+          >;
+        };
       };
       const pages = data.query?.pages ? Object.values(data.query.pages) : [];
-      return pages[0]?.thumbnail?.source ?? null;
+      const keywords = cleanTitle
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3);
+      const matched = pages.find((p) => {
+        if (!p.thumbnail?.source || !p.title) return false;
+        const t = p.title.toLowerCase();
+        return keywords.some((kw) => t.includes(kw));
+      });
+      return matched?.thumbnail?.source ?? null;
     } catch {
       return null;
     }
   };
 
-  let thumb = await searchWikiThumb(`${cleanTitle} ${destination}`);
+  let thumb = await searchWikiThumb(cleanTitle);
   if (!thumb) {
-    thumb = await searchWikiThumb(cleanTitle);
+    thumb = await searchWikiThumb(`${cleanTitle} ${destination}`);
   }
 
-  thumbCache.set(key, { value: thumb, expiresAt: Date.now() + CACHE_TTL_MS });
+  thumbCache.set(key, thumb);
   return thumb;
 }
 
@@ -118,18 +170,30 @@ export function formatDuration(minutes: number): string {
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
-export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
+export async function geocodeLocation(
+  query: string,
+  metrics?: MetricsTracker
+): Promise<GeoPoint | null> {
   const normalized = query.trim().toLowerCase();
   if (!normalized) return null;
 
+  const known = KNOWN_INDIAN_CITY_COORDS[normalized];
+  if (known) {
+    if (metrics) metrics.cacheHits++;
+    return known;
+  }
+
   const cached = geoCache.get(normalized);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached.hit) {
+    if (metrics) metrics.cacheHits++;
     return cached.value;
   }
+  if (metrics) metrics.cacheMisses++;
 
   const mapsKey = getGoogleMapsApiKey();
   if (mapsKey) {
     try {
+      if (metrics) metrics.externalApiCalls++;
       const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
         method: "POST",
         headers: {
@@ -141,6 +205,7 @@ export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
           textQuery: `${query}, India`,
           maxResultCount: 1,
         }),
+        signal: AbortSignal.timeout(3500),
       });
       if (res.ok) {
         const data = await res.json();
@@ -152,7 +217,7 @@ export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
             lng: p.location.longitude,
             displayName: p.formattedAddress,
           };
-          geoCache.set(normalized, { value: point, expiresAt: Date.now() + CACHE_TTL_MS });
+          geoCache.set(normalized, point);
           return point;
         }
       }
@@ -162,10 +227,11 @@ export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
   }
 
   try {
+    if (metrics) metrics.externalApiCalls++;
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(`${query}, India`)}&format=json&limit=1`;
     const res = await fetch(url, {
       headers: { "User-Agent": "TravelBuddy-Planner/1.0" },
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(3500),
     });
     if (res.ok) {
       const arr = await res.json();
@@ -176,7 +242,7 @@ export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
           lng: Number(arr[0].lon),
           displayName: arr[0].display_name,
         };
-        geoCache.set(normalized, { value: point, expiresAt: Date.now() + CACHE_TTL_MS });
+        geoCache.set(normalized, point);
         return point;
       }
     }
@@ -184,7 +250,7 @@ export async function geocodeLocation(query: string): Promise<GeoPoint | null> {
     // Return null if offline/timed out
   }
 
-  geoCache.set(normalized, { value: null, expiresAt: Date.now() + 60_000 });
+  geoCache.set(normalized, null, 60_000);
   return null;
 }
 
@@ -192,15 +258,19 @@ async function searchGooglePlacesText(
   textQuery: string,
   category: VerifiedPlace["category"],
   mapsKey: string,
-  maxResultCount = 6
+  maxResultCount = 6,
+  metrics?: MetricsTracker
 ): Promise<VerifiedPlace[]> {
   const cacheKey = `${category}:${textQuery.toLowerCase()}`;
   const cached = placeCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached.hit) {
+    if (metrics) metrics.cacheHits++;
     return cached.value;
   }
+  if (metrics) metrics.cacheMisses++;
 
   try {
+    if (metrics) metrics.externalApiCalls++;
     const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
       headers: {
@@ -213,7 +283,7 @@ async function searchGooglePlacesText(
         textQuery,
         maxResultCount,
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) return [];
 
@@ -248,18 +318,35 @@ async function searchGooglePlacesText(
         };
       });
 
-    placeCache.set(cacheKey, { value: list, expiresAt: Date.now() + CACHE_TTL_MS });
+    placeCache.set(cacheKey, list);
     return list;
   } catch {
     return [];
   }
 }
 
+export function deduplicatePlaces(places: VerifiedPlace[], limit: number): VerifiedPlace[] {
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const out: VerifiedPlace[] = [];
+
+  for (const p of places) {
+    const normName = p.name.trim().toLowerCase();
+    if (seenIds.has(p.placeId) || seenNames.has(normName)) continue;
+    seenIds.add(p.placeId);
+    seenNames.add(normName);
+    out.push(p);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function discoverDestinationPlaces(
   destination: string,
   interests: string[],
   accommodationPreference: string,
-  foodPreferences: string[]
+  foodPreferences: string[],
+  metrics?: MetricsTracker
 ): Promise<{
   attractions: VerifiedPlace[];
   stays: VerifiedPlace[];
@@ -279,16 +366,16 @@ export async function discoverDestinationPlaces(
   const interestHint = interests.length > 0 ? interests.slice(0, 2).join(" ") : "top tourist attractions";
   const foodHint = foodPreferences.length > 0 ? foodPreferences.join(" ") : "local cuisine";
 
-  const [attractions, stays, restaurants] = await Promise.all([
-    searchGooglePlacesText(`${interestHint} in ${destination}, India`, "Attraction", mapsKey, 10),
-    searchGooglePlacesText(`${accommodationPreference} in ${destination}, India`, "Stay", mapsKey, 5),
-    searchGooglePlacesText(`best ${foodHint} restaurants in ${destination}, India`, "Food", mapsKey, 6),
+  const [attrRes, stayRes, restRes] = await Promise.allSettled([
+    searchGooglePlacesText(`${interestHint} in ${destination}, India`, "Attraction", mapsKey, 8, metrics),
+    searchGooglePlacesText(`${accommodationPreference} in ${destination}, India`, "Stay", mapsKey, 4, metrics),
+    searchGooglePlacesText(`best ${foodHint} restaurants in ${destination}, India`, "Food", mapsKey, 5, metrics),
   ]);
 
   return {
-    attractions,
-    stays,
-    restaurants,
+    attractions: deduplicatePlaces(attrRes.status === "fulfilled" ? attrRes.value : [], 6),
+    stays: deduplicatePlaces(stayRes.status === "fulfilled" ? stayRes.value : [], 3),
+    restaurants: deduplicatePlaces(restRes.status === "fulfilled" ? restRes.value : [], 4),
     placesConfigured: true,
   };
 }
@@ -327,7 +414,8 @@ function decodePolyline(encoded: string): Array<[number, number]> {
 export async function computeIntercityRoute(
   origin: GeoPoint | null,
   destination: GeoPoint | null,
-  mode: TransportMode
+  mode: TransportMode,
+  metrics?: MetricsTracker
 ): Promise<{ metrics: RouteMetrics; routesConfigured: boolean }> {
   const mapsKey = getGoogleMapsApiKey();
   if (!origin || !destination) {
@@ -343,28 +431,39 @@ export async function computeIntercityRoute(
     };
   }
 
+  const routeKey = `${origin.lat.toFixed(2)},${origin.lng.toFixed(2)}->${destination.lat.toFixed(2)},${destination.lng.toFixed(2)}:${mode}`;
+  const cachedRoute = routeCache.get(routeKey);
+  if (cachedRoute.hit) {
+    if (metrics) metrics.cacheHits++;
+    return { metrics: cachedRoute.value, routesConfigured: Boolean(mapsKey) };
+  }
+  if (metrics) metrics.cacheMisses++;
+
   // Straight-line baseline for air or fallback
   const airKm = haversineKm(origin, destination);
 
   if (mode === "Flight + Cab") {
     const flightMinutes = Math.max(75, Math.round((airKm / 680) * 60 + 55));
+    const result: RouteMetrics = {
+      distanceKm: airKm,
+      durationMinutes: flightMinutes,
+      durationText: `${formatDuration(flightMinutes)} flight (+ airport transfers)`,
+      polyline: [
+        [origin.lat, origin.lng],
+        [destination.lat, destination.lng],
+      ],
+      isLiveRoute: Boolean(mapsKey),
+    };
+    routeCache.set(routeKey, result);
     return {
-      metrics: {
-        distanceKm: airKm,
-        durationMinutes: flightMinutes,
-        durationText: `${formatDuration(flightMinutes)} flight (+ airport transfers)`,
-        polyline: [
-          [origin.lat, origin.lng],
-          [destination.lat, destination.lng],
-        ],
-        isLiveRoute: Boolean(mapsKey),
-      },
+      metrics: result,
       routesConfigured: Boolean(mapsKey),
     };
   }
 
   if (mapsKey) {
     try {
+      if (metrics) metrics.externalApiCalls++;
       const res = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
         method: "POST",
         headers: {
@@ -375,9 +474,9 @@ export async function computeIntercityRoute(
         body: JSON.stringify({
           origin: { location: { latLng: { latitude: origin.lat, longitude: origin.lng } } },
           destination: { location: { latLng: { latitude: destination.lat, longitude: destination.lng } } },
-          travelMode: mode === "Self-drive / Road Trip" ? "DRIVE" : "DRIVE",
+          travelMode: "DRIVE",
         }),
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
         const data = await res.json();
@@ -394,14 +493,16 @@ export async function computeIntercityRoute(
                 [origin.lat, origin.lng] as [number, number],
                 [destination.lat, destination.lng] as [number, number],
               ];
+          const result: RouteMetrics = {
+            distanceKm: roadKm,
+            durationMinutes: minutes,
+            durationText: formatDuration(minutes),
+            polyline: poly,
+            isLiveRoute: true,
+          };
+          routeCache.set(routeKey, result);
           return {
-            metrics: {
-              distanceKm: roadKm,
-              durationMinutes: minutes,
-              durationText: formatDuration(minutes),
-              polyline: poly,
-              isLiveRoute: true,
-            },
+            metrics: result,
             routesConfigured: true,
           };
         }
@@ -413,8 +514,9 @@ export async function computeIntercityRoute(
 
   // OSRM open road routing (accurate distance + road geometry without requiring Google key)
   try {
+    if (metrics) metrics.externalApiCalls++;
     const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=simplified&geometries=geojson`;
-    const res = await fetch(osrmUrl, { signal: AbortSignal.timeout(4500) });
+    const res = await fetch(osrmUrl, { signal: AbortSignal.timeout(3500) });
     if (res.ok) {
       const data = await res.json();
       const route = data.routes?.[0];
@@ -429,14 +531,16 @@ export async function computeIntercityRoute(
               [origin.lat, origin.lng],
               [destination.lat, destination.lng],
             ];
+        const result: RouteMetrics = {
+          distanceKm: roadKm,
+          durationMinutes: minutes,
+          durationText: formatDuration(minutes),
+          polyline: coords,
+          isLiveRoute: false,
+        };
+        routeCache.set(routeKey, result);
         return {
-          metrics: {
-            distanceKm: roadKm,
-            durationMinutes: minutes,
-            durationText: formatDuration(minutes),
-            polyline: coords,
-            isLiveRoute: false,
-          },
+          metrics: result,
           routesConfigured: Boolean(mapsKey),
         };
       }
@@ -450,17 +554,19 @@ export async function computeIntercityRoute(
     mode === "Train (IRCTC)" ? 60 : mode === "Volvo / Bus" ? 45 : 52;
   const estMinutes = Math.max(60, Math.round((estRoadKm / avgSpeedKmh) * 60));
 
+  const fallbackResult: RouteMetrics = {
+    distanceKm: estRoadKm,
+    durationMinutes: estMinutes,
+    durationText: formatDuration(estMinutes),
+    polyline: [
+      [origin.lat, origin.lng],
+      [destination.lat, destination.lng],
+    ],
+    isLiveRoute: false,
+  };
+  routeCache.set(routeKey, fallbackResult, 5 * 60_000);
   return {
-    metrics: {
-      distanceKm: estRoadKm,
-      durationMinutes: estMinutes,
-      durationText: formatDuration(estMinutes),
-      polyline: [
-        [origin.lat, origin.lng],
-        [destination.lat, destination.lng],
-      ],
-      isLiveRoute: false,
-    },
+    metrics: fallbackResult,
     routesConfigured: Boolean(mapsKey),
   };
 }

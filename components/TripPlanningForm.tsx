@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowRight, Calendar, MapPin, Plus, RefreshCw, Sparkles, Wallet, X } from "lucide-react";
+import { ArrowRight, Calendar, Check, Loader2, MapPin, Plus, RefreshCw, Sparkles, Wallet, X } from "lucide-react";
 import {
   AccommodationPreference,
   CompleteJourneyPlan,
@@ -90,7 +90,10 @@ function SuggestionDropdown({
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl bg-white border border-border-warm shadow-md max-h-48 overflow-y-auto divide-y divide-border-warm/50">
+    <div
+      data-lenis-prevent
+      className="absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl bg-white border border-border-warm shadow-md max-h-48 overflow-y-auto divide-y divide-border-warm/50"
+    >
       {items.map((item) => (
         <button
           key={item.label}
@@ -139,6 +142,11 @@ export function TripPlanningForm({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [plan, setPlan] = useState<CompleteJourneyPlan | null>(null);
+  const [stageState, setStageState] = useState<{
+    current: "route" | "discovery" | "itinerary" | "budget" | null;
+    routeInfo?: string;
+    weatherInfo?: string;
+  }>({ current: null });
 
   const toggleItem = (
     item: string,
@@ -172,9 +180,10 @@ export function TripPlanningForm({
 
     setError("");
     setLoading(true);
+    setStageState({ current: "route" });
 
     try {
-      const res = await fetch("/api/plan", {
+      const res = await fetch("/api/plan?stream=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -195,15 +204,74 @@ export function TripPlanningForm({
           specialRequirements,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Unable to generate journey.");
-      setPlan(data as CompleteJourneyPlan);
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Unable to generate journey.");
+      }
+
+      if (!res.body) {
+        const data = (await res.json()) as CompleteJourneyPlan;
+        setPlan(data);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const evt = JSON.parse(trimmed) as {
+            stage: string;
+            data?: {
+              routeLabel?: string;
+              distanceKm?: number | null;
+              durationText?: string;
+              weather?: { summaryText?: string } | null;
+            };
+            plan?: CompleteJourneyPlan;
+            error?: string;
+          };
+
+          if (evt.stage === "error") {
+            throw new Error(evt.error || "Failed to generate travel plan.");
+          }
+          if (evt.stage === "route") {
+            setStageState({
+              current: "discovery",
+              routeInfo: evt.data?.distanceKm
+                ? `${evt.data.routeLabel} (~${evt.data.distanceKm} km · ${evt.data.durationText})`
+                : evt.data?.routeLabel,
+            });
+          } else if (evt.stage === "discovery") {
+            setStageState((prev) => ({
+              ...prev,
+              current: "itinerary",
+              weatherInfo: evt.data?.weather?.summaryText ?? undefined,
+            }));
+          } else if (evt.stage === "itinerary") {
+            setStageState((prev) => ({ ...prev, current: "budget" }));
+          } else if (evt.stage === "complete" && evt.plan) {
+            setPlan(evt.plan);
+          }
+        }
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to generate travel plan."
       );
     } finally {
       setLoading(false);
+      setStageState({ current: null });
     }
   };
 
@@ -619,7 +687,68 @@ export function TripPlanningForm({
         </form>
       </div>
 
-      {loading && <AnimatedLoadingSkeleton variant="itinerary" />}
+      {loading && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-white border border-border-warm p-5 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              {(
+                [
+                  { id: "route", label: "1. Route" },
+                  { id: "discovery", label: "2. Places & Weather" },
+                  { id: "itinerary", label: "3. AI Itinerary" },
+                  { id: "budget", label: "4. Budget" },
+                ] as const
+              ).map((step, idx) => {
+                const order = ["route", "discovery", "itinerary", "budget"];
+                const currentIdx = stageState.current
+                  ? order.indexOf(stageState.current)
+                  : 0;
+                const done = idx < currentIdx;
+                const active = idx === currentIdx;
+                return (
+                  <div
+                    key={step.id}
+                    className={`flex items-center gap-2 rounded-lg px-3 py-2 border ${
+                      done
+                        ? "bg-[#D8EFF0]/60 border-navy/20 text-navy font-medium"
+                        : active
+                          ? "bg-[#F4F9F9] border-navy text-navy font-semibold"
+                          : "bg-white border-border-warm text-[#53727E]"
+                    }`}
+                  >
+                    {done ? (
+                      <Check className="w-3.5 h-3.5 text-[#176B57] shrink-0" />
+                    ) : active ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2596A6] shrink-0" />
+                    ) : (
+                      <span className="w-2 h-2 rounded-full bg-border-warm shrink-0" />
+                    )}
+                    <span className="truncate">{step.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {(stageState.routeInfo || stageState.weatherInfo) && (
+              <div className="text-xs text-[#53727E] flex flex-wrap gap-x-4 gap-y-1 pt-1">
+                {stageState.routeInfo && (
+                  <span>
+                    <strong className="text-navy">Route:</strong>{" "}
+                    {stageState.routeInfo}
+                  </span>
+                )}
+                {stageState.weatherInfo && (
+                  <span>
+                    <strong className="text-navy">Weather:</strong>{" "}
+                    {stageState.weatherInfo}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <AnimatedLoadingSkeleton variant="itinerary" />
+        </div>
+      )}
 
       {plan && !loading && (
         <JourneyResultView

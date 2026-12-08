@@ -21,20 +21,24 @@ export function SiteNavbar() {
 
   useEffect(() => {
     lastY.current = window.scrollY;
+    let ticking = false;
 
     const onScroll = () => {
-      const currentY = window.scrollY;
-      if (currentY <= 12) {
-        setVisible(true);
-      } else if (currentY > lastY.current + 3) {
-        // Scrolling down -> vanishes
-        setVisible(false);
-        setMobileOpen(false);
-      } else if (currentY < lastY.current - 3) {
-        // Scrolling up -> appears
-        setVisible(true);
-      }
-      lastY.current = currentY;
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        const currentY = window.scrollY;
+        if (currentY <= 12) {
+          setVisible(true);
+        } else if (currentY > lastY.current + 6) {
+          setVisible(false);
+          setMobileOpen(false);
+        } else if (currentY < lastY.current - 6) {
+          setVisible(true);
+        }
+        lastY.current = currentY;
+        ticking = false;
+      });
     };
 
     window.addEventListener("scroll", onScroll, { passive: true });

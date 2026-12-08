@@ -132,33 +132,18 @@ export function LandingScrollStory() {
     }
 
     // Smooth scrolling (desktop fine pointer only)
-    let ty = window.scrollY;
-    let sy = window.scrollY;
-    let wheelTimer: number | null = null;
-    let wheelActive = false;
+    let cachedStoryTop = storyRef.current ? storyRef.current.offsetTop : 0;
+    let cachedStoryScrollable = storyRef.current
+      ? Math.max(1, storyRef.current.offsetHeight - H)
+      : 1;
 
-    const onWheel = (e: WheelEvent) => {
-      if (!finePointer) return;
-      e.preventDefault();
-      const mult = e.deltaMode === 1 ? 32 : 1;
-      const maxScroll = Math.max(
-        0,
-        document.documentElement.scrollHeight - window.innerHeight
-      );
-      ty = clamp(ty + e.deltaY * mult * 0.75, 0, maxScroll);
-      window.scrollTo(0, ty);
-      wheelActive = true;
-      if (wheelTimer) window.clearTimeout(wheelTimer);
-      wheelTimer = window.setTimeout(() => {
-        wheelActive = false;
-      }, 250);
+    const onResize = () => {
+      computeScale();
+      cachedStoryTop = storyRef.current ? storyRef.current.offsetTop : 0;
+      cachedStoryScrollable = storyRef.current
+        ? Math.max(1, storyRef.current.offsetHeight - H)
+        : 1;
     };
-
-    if (finePointer) {
-      window.addEventListener("wheel", onWheel, { passive: false });
-    }
-
-    const onResize = () => computeScale();
     window.addEventListener("resize", onResize);
 
     const loadStart = performance.now();
@@ -166,49 +151,39 @@ export function LandingScrollStory() {
     let autoWheelRot = 0;
     let rafId = 0;
     let lastFrame = performance.now();
+    let introComplete = false;
 
     const tick = (now: number) => {
       const dt = Math.min(50, now - lastFrame);
       lastFrame = now;
       const t = (now - loadStart) / 1000;
+      const sy = window.scrollY;
 
-      const realY = window.scrollY;
-      if (!wheelActive) {
-        ty = realY;
-      }
-      if (finePointer) {
-        const sk = 1 - Math.pow(1 - 0.08, dt / 16.67);
-        sy += (ty - sy) * sk;
-        if (Math.abs(ty - sy) < 0.25) sy = ty;
-      } else {
-        sy = realY;
-      }
-
-      // 1. Hero text crisp reveal
-      const pt = Math.max(0, t - 0.06);
-      processWordRefs.current.forEach((wEl, i) => {
-        if (!wEl) return;
-        const wu = eOutCubic((pt - i * 0.045) / 0.38);
-        wEl.style.opacity = `${wu}`;
-        wEl.style.transform = `translateY(${(1 - wu) * 0.35}em)`;
-        wEl.style.filter = `blur(${(1 - wu) * 6}px)`;
-      });
-      if (processSubRef.current) {
-        const su = eOutCubic((pt - 0.55) / 0.4);
-        processSubRef.current.style.opacity = `${su}`;
-        processSubRef.current.style.transform = `translateY(${(1 - su) * 8}px)`;
-      }
-      if (processCtaRef.current) {
-        const cu = eOutCubic((pt - 0.68) / 0.4);
-        processCtaRef.current.style.opacity = `${cu}`;
-        processCtaRef.current.style.transform = `translateY(${(1 - cu) * 8}px)`;
+      // 1. Hero text crisp reveal (stop writing styles once intro finishes)
+      if (!introComplete) {
+        const pt = Math.max(0, t - 0.06);
+        processWordRefs.current.forEach((wEl, i) => {
+          if (!wEl) return;
+          const wu = eOutCubic((pt - i * 0.045) / 0.38);
+          wEl.style.opacity = `${wu}`;
+          wEl.style.transform = `translateY(${(1 - wu) * 0.35}em)`;
+          wEl.style.filter = wu >= 1 ? "none" : `blur(${(1 - wu) * 6}px)`;
+        });
+        if (processSubRef.current) {
+          const su = eOutCubic((pt - 0.55) / 0.4);
+          processSubRef.current.style.opacity = `${su}`;
+          processSubRef.current.style.transform = `translateY(${(1 - su) * 8}px)`;
+        }
+        if (processCtaRef.current) {
+          const cu = eOutCubic((pt - 0.68) / 0.4);
+          processCtaRef.current.style.opacity = `${cu}`;
+          processCtaRef.current.style.transform = `translateY(${(1 - cu) * 8}px)`;
+        }
+        if (t >= 1.3) introComplete = true;
       }
 
       // 3. Auto-revolving circular wheel + Scatter on scroll
-      const storyEl = storyRef.current;
-      const storyTop = storyEl ? storyEl.offsetTop : 0;
-      const storyScrollable = storyEl ? Math.max(1, storyEl.offsetHeight - H) : 1;
-      const p = clamp((sy - storyTop) / storyScrollable, 0, 1);
+      const p = clamp((sy - cachedStoryTop) / cachedStoryScrollable, 0, 1);
 
       const targetScatter = eInOutCubic(clamp(p / 0.85, 0, 1));
       const mk = 1 - Math.pow(1 - 0.085, dt / 16.67);
@@ -235,7 +210,6 @@ export function LandingScrollStory() {
         if (cardEl) {
           cardEl.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${rot}deg) scale(1)`;
           cardEl.style.opacity = `${clamp(op, 0, 1)}`;
-          cardEl.style.filter = "none";
         }
       }
 
@@ -247,10 +221,6 @@ export function LandingScrollStory() {
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener("resize", onResize);
-      if (finePointer) {
-        window.removeEventListener("wheel", onWheel);
-      }
-      if (wheelTimer) window.clearTimeout(wheelTimer);
     };
   }, []);
 
@@ -296,7 +266,7 @@ export function LandingScrollStory() {
             </p>
 
             <div ref={processCtaRef} className="tb-process-cta-row">
-              <Link href="/explore" className="tb-btn-explore">
+              <Link href="/dashboard" className="tb-btn-explore">
                 Start Exploring
               </Link>
               <Link href="/plan" className="tb-btn-plan">

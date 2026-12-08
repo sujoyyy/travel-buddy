@@ -165,7 +165,10 @@ export function AiAssistantCard({
             </div>
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-1 py-2 space-y-4 min-h-0">
+          <div
+            data-lenis-prevent
+            className="flex-1 overflow-y-auto px-1 py-2 space-y-4 min-h-0"
+          >
             {messages.map((msg) => (
               <div
                 key={msg.id}

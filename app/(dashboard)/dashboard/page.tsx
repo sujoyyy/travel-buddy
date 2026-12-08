@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import ExplorePage from "../explore/page";
 
-export default function DashboardRedirectPage() {
-  redirect("/explore");
+export default function DashboardPage() {
+  return <ExplorePage />;
 }

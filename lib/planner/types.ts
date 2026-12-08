@@ -191,4 +191,27 @@ export interface CompleteJourneyPlan {
   mapPoints: JourneyMapPoint[];
   routePolyline: Array<[number, number]>;
   realismWarnings: string[];
+  weather?: {
+    summaryText: string;
+    minTempC: number;
+    maxTempC: number;
+    isForecast: boolean;
+  } | null;
+  metrics?: {
+    totalMs: number;
+    routeMs: number;
+    discoveryMs: number;
+    geminiMs: number;
+    thumbnailsMs: number;
+    cacheHits: number;
+    cacheMisses: number;
+    externalApiCalls: number;
+    retries: number;
+    modelUsed: string;
+    tokenUsage: {
+      promptTokens: number;
+      candidateTokens: number;
+      totalTokens: number;
+    } | null;
+  };
 }

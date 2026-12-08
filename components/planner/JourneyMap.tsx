@@ -14,10 +14,10 @@ interface JourneyMapProps {
 
 const TYPE_COLORS: Record<JourneyMapPoint["type"], string> = {
   Origin: "#101D2B",
-  Stay: "#176B57",
-  Attraction: "#124E66",
-  Food: "#E8B978",
-  Transit: "#2596A6",
+  Stay: "#124E66",
+  Attraction: "#2596A6",
+  Food: "#F4A261",
+  Transit: "#176B57",
   "En-route": "#F4A261",
 };
 
@@ -35,7 +35,9 @@ export function JourneyMap({
   const [viewMode, setViewMode] = useState<"destination" | "full">("destination");
 
   const dayNumbers = useMemo(() => {
-    const nums = Array.from(new Set(points.map((p) => p.day).filter((d) => d > 0)));
+    const nums = Array.from(
+      new Set(points.map((p) => p.day).filter((d) => d > 0))
+    );
     return nums.sort((a, b) => a - b);
   }, [points]);
 
@@ -43,11 +45,11 @@ export function JourneyMap({
     return points.filter((p) => {
       if (viewMode === "destination" && p.type === "Origin") return false;
       if (dayFilter === "all") return true;
-      return p.day === dayFilter || p.type === "Stay";
+      return p.day === dayFilter;
     });
   }, [points, dayFilter, viewMode]);
 
-  // Initialize Leaflet map instance
+  // Initialize Leaflet map instance with clean CartoDB Voyager tiles
   useEffect(() => {
     let active = true;
 
@@ -80,7 +82,7 @@ export function JourneyMap({
     };
   }, []);
 
-  // Update markers & polylines when visiblePoints or selectedPointId change
+  // Update numbered markers, dual-layer route polylines, and zoom bounds
   useEffect(() => {
     let cancelled = false;
 
@@ -92,45 +94,80 @@ export function JourneyMap({
       const group = layerGroupRef.current;
       group.clearLayers();
 
-      // Draw intercity polyline when viewing full route
+      // Intercity polyline when viewing full route
       if (viewMode === "full" && routePolyline.length > 1) {
         L.polyline(routePolyline, {
-          color: "#101D2B",
+          color: "#124E66",
           weight: 3,
           dashArray: "6 6",
           opacity: 0.75,
         }).addTo(group);
       }
 
-      // Draw local sequence polyline for attraction/food stops on the same day or stay->stops
+      // Local route path with soft halo + dashed inner line
       const localPoints = visiblePoints.filter((p) => p.type !== "Origin");
       if (localPoints.length > 1) {
-        L.polyline(
-          localPoints.map((p) => [p.lat, p.lng] as [number, number]),
-          {
-            color: "#176B57",
-            weight: 2.5,
-            opacity: 0.8,
-          }
-        ).addTo(group);
+        const coords = localPoints.map((p) => [p.lat, p.lng] as [number, number]);
+        L.polyline(coords, {
+          color: "#2596A6",
+          weight: 7,
+          opacity: 0.18,
+          lineCap: "round",
+          lineJoin: "round",
+        }).addTo(group);
+
+        L.polyline(coords, {
+          color: "#124E66",
+          weight: 2.5,
+          dashArray: "5 5",
+          opacity: 0.85,
+        }).addTo(group);
       }
 
-      // Add circle markers
-      visiblePoints.forEach((pt, idx) => {
+      // Numbered aesthetic markers
+      let stopCounter = 0;
+      visiblePoints.forEach((pt) => {
         const isSelected = pt.id === selectedPointId;
-        const fillColor = TYPE_COLORS[pt.type] ?? "#124E66";
-        const marker = L.circleMarker([pt.lat, pt.lng], {
-          radius: isSelected ? 10 : 7,
-          fillColor,
-          color: isSelected ? "#F4A261" : "#FFFFFF",
-          weight: isSelected ? 3 : 2,
-          opacity: 1,
-          fillOpacity: 0.95,
+        const fillColor = TYPE_COLORS[pt.type] ?? "#2596A6";
+        const badgeText =
+          pt.type === "Origin"
+            ? "★"
+            : pt.type === "Stay"
+              ? "H"
+              : String(++stopCounter);
+
+        const size = isSelected ? 30 : 24;
+        const icon = L.divIcon({
+          className: "",
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+          html: `<div style="
+            width:${size}px;
+            height:${size}px;
+            border-radius:9999px;
+            background:${fillColor};
+            color:#ffffff;
+            border:2.5px solid ${isSelected ? "#F4A261" : "#ffffff"};
+            box-shadow:0 3px 10px rgba(18,78,102,0.28);
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            font-size:${isSelected ? "12px" : "11px"};
+            font-weight:700;
+            font-family:Plus Jakarta Sans,sans-serif;
+            transition:transform 0.2s ease;
+          ">${badgeText}</div>`,
         });
 
-        marker.bindTooltip(`${idx + 1}. ${pt.label}`, {
+        const marker = L.marker([pt.lat, pt.lng], {
+          icon,
+          zIndexOffset: isSelected ? 500 : 0,
+        });
+
+        marker.bindTooltip(pt.label, {
           direction: "top",
-          offset: [0, -6],
+          offset: [0, -12],
+          className: "text-xs font-medium",
         });
 
         marker.on("click", () => {
@@ -140,42 +177,42 @@ export function JourneyMap({
         marker.addTo(group);
       });
 
+      // Zoom/fit bounds cleanly whenever dayFilter, viewMode, or points change
       const boundsPoints =
         viewMode === "full" && routePolyline.length > 1
           ? routePolyline
           : visiblePoints.map((p) => [p.lat, p.lng] as [number, number]);
 
       if (boundsPoints.length > 1) {
-        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [36, 36], maxZoom: 14 });
+        map.fitBounds(L.latLngBounds(boundsPoints), {
+          padding: [40, 40],
+          maxZoom: dayFilter === "all" ? 13 : 15,
+          animate: true,
+        });
       } else if (boundsPoints.length === 1) {
-        map.setView(boundsPoints[0], 13);
+        map.setView(boundsPoints[0], 14, { animate: true });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [visiblePoints, routePolyline, selectedPointId, viewMode, onSelectPoint]);
+  }, [visiblePoints, routePolyline, selectedPointId, viewMode, dayFilter, onSelectPoint]);
 
-  // Pan smoothly to newly selected marker
-  useEffect(() => {
-    if (!mapRef.current || !selectedPointId) return;
-    const pt = points.find((p) => p.id === selectedPointId);
-    if (!pt) return;
-    if (pt.type === "Origin" && viewMode !== "full") {
-      setViewMode("full");
-      return;
+  const handleSelectDay = (day: "all" | number) => {
+    setDayFilter(day);
+    if (day !== "all" && viewMode === "full") {
+      setViewMode("destination");
     }
-    mapRef.current.panTo([pt.lat, pt.lng], { animate: true });
-  }, [selectedPointId, points, viewMode]);
+  };
 
   return (
-    <div className="rounded-2xl bg-white border border-border-warm overflow-hidden">
+    <div className="rounded-2xl bg-white border border-border-warm border-l-4 border-l-[#124E66] overflow-hidden">
       <div className="p-4 border-b border-border-warm space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-[#176B57]" />
-            <h3 className="font-heading font-semibold text-navy text-sm sm:text-base">
+            <MapPin className="w-4 h-4 text-[#2596A6]" />
+            <h3 className="font-heading font-normal text-navy text-lg">
               Journey Map
             </h3>
           </div>
@@ -185,7 +222,7 @@ export function JourneyMap({
               onClick={() => setViewMode("destination")}
               className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
                 viewMode === "destination"
-                  ? "bg-navy text-white"
+                  ? "bg-[#124E66] text-white"
                   : "text-[#53727E] hover:text-navy"
               }`}
             >
@@ -193,10 +230,13 @@ export function JourneyMap({
             </button>
             <button
               type="button"
-              onClick={() => setViewMode("full")}
+              onClick={() => {
+                setDayFilter("all");
+                setViewMode("full");
+              }}
               className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
                 viewMode === "full"
-                  ? "bg-navy text-white"
+                  ? "bg-[#124E66] text-white"
                   : "text-[#53727E] hover:text-navy"
               }`}
             >
@@ -208,10 +248,10 @@ export function JourneyMap({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
             type="button"
-            onClick={() => setDayFilter("all")}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+            onClick={() => handleSelectDay("all")}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
               dayFilter === "all"
-                ? "bg-[#176B57] text-white"
+                ? "bg-[#124E66] text-white"
                 : "bg-[#F4F9F9] text-[#53727E] hover:text-navy"
             }`}
           >
@@ -221,10 +261,10 @@ export function JourneyMap({
             <button
               key={d}
               type="button"
-              onClick={() => setDayFilter(d)}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+              onClick={() => handleSelectDay(d)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 dayFilter === d
-                  ? "bg-[#176B57] text-white"
+                  ? "bg-[#124E66] text-white"
                   : "bg-[#F4F9F9] text-[#53727E] hover:text-navy"
               }`}
             >
@@ -234,11 +274,15 @@ export function JourneyMap({
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full h-[340px] sm:h-[380px] z-0" />
+      <div
+        ref={containerRef}
+        data-lenis-prevent
+        className="w-full h-[350px] sm:h-[400px] z-0"
+      />
 
       {/* Legend */}
       <div className="px-4 py-2.5 border-t border-border-warm bg-[#F4F9F9]/70 flex flex-wrap gap-3 text-[11px] text-[#53727E]">
-        {(["Origin", "Stay", "Attraction", "Food"] as const).map((t) => (
+        {(["Stay", "Attraction", "Food", "Origin"] as const).map((t) => (
           <span key={t} className="inline-flex items-center gap-1.5">
             <span
               className="w-2.5 h-2.5 rounded-full inline-block"

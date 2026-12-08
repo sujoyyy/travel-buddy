@@ -2,19 +2,26 @@ import { Destination, SavedPlace } from "./types";
 
 const STORAGE_KEY = "travelbuddy_saved_places_v2";
 const CHANGE_EVENT = "tb-saved-places-changed";
+let memoryCache: SavedPlace[] | null = null;
 
 export function getSavedPlaces(): SavedPlace[] {
   if (typeof window === "undefined") return [];
+  if (memoryCache) return memoryCache;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw) as SavedPlace[];
+    if (!raw) {
+      memoryCache = [];
+      return memoryCache;
+    }
+    memoryCache = JSON.parse(raw) as SavedPlace[];
+    return memoryCache;
   } catch {
     return [];
   }
 }
 
 function saveList(list: SavedPlace[]) {
+  memoryCache = list;
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
